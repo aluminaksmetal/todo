@@ -3,6 +3,8 @@
   "project_id": "todo",
   "auth": {
     "site_url": "https://aluminaksmetal.github.io/todo/",
-    "additional_redirect_urls": ["https://aluminaksmetal.github.io/todo/"]
+    "additional_redirect_urls": ["https://aluminaksmetal.github.io/todo/"],
+    // Yeni hesaplar onay e-postası olmadan hemen açılır
+    "email": { "enable_confirmations": false }
   }
 }
