@@ -6,3 +6,8 @@
 .env.keys
 .env.local
 .env.*.local
+
+# Gizli anahtarlar
+.env
+.env.*
+!.env.example

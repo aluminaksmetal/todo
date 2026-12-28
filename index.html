@@ -64,6 +64,7 @@
   <h1>Yapılacaklar</h1>
   <p id="message" role="status" hidden></p>
   <p id="loading">Yükleniyor…</p>
+  <button class="primary" id="retry" type="button" hidden>Tekrar dene</button>
 
   <form id="auth" hidden>
     <h2 id="auth-title"></h2>
@@ -95,11 +96,12 @@
       <span id="count" aria-live="polite"></span>
       <button class="link" id="clear" type="button">Tamamlananları sil</button>
     </footer>
-    <footer id="account">
-      <span id="email-shown"></span>
-      <button class="link" id="logout" type="button">Çıkış yap</button>
-    </footer>
   </section>
+
+  <footer id="account" hidden>
+    <span id="email-shown"></span>
+    <button class="link" id="logout" type="button">Çıkış yap</button>
+  </footer>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"
   integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>
@@ -115,22 +117,37 @@
   let todos = [];
   let signingUp = false;
   let importDismissed = false;
-  let changes = 0; // Geç gelen eski bir listenin yeni değişikliği ezmesini önler
+
+  let epoch = 0;             // Kullanıcı değişince artar; eski oturumdan gelen yanıtlar böyle ayıklanır
+  let loaded = false;        // Bu kullanıcının listesi en az bir kez yüklendi mi
+  let changes = 0;           // Her kayıtta artar; o sırada yüklenen liste eskimiş sayılır
+  let writes = 0;            // Süren kayıt sayısı
+  let refreshId = 0;
+  let refreshWanted = false; // Kayıtlar bitince liste yeniden yüklensin
+  let saving = new Set();    // İşareti kaydedilmekte olan görevler
+  let loadFailed = false;    // Ekrandaki mesaj bir yükleme hatası mı
 
   function showMessage(text) {
+    loadFailed = false;
     $('message').textContent = text;
     $('message').hidden = !text;
   }
 
-  // Supabase isteğini çalıştırır; hata olursa mesaj gösterip null döner
-  async function run(request, failText) {
-    const { data, error } = await request;
+  // Değişikliği kaydeder. Hata olursa mesaj gösterir; hata olduysa ya da kullanıcı değiştiyse null döner.
+  async function write(send, failText) {
+    const started = epoch;
+    writes++;
+    changes++;
+    const { data, error } = await send();
+    if (started !== epoch) return null;
+    writes--;
+    // Zamanlayıcı, çağıranın sonucu listeye işlemesini bekletir
+    if (writes === 0 && refreshWanted) setTimeout(refresh);
     if (error) {
       console.error(error);
       showMessage(`${failText} İnternet bağlantını kontrol edip tekrar dene.`);
       return null;
     }
-    showMessage('');
     return data ?? true;
   }
 
@@ -192,31 +209,80 @@
   function setUser(next) {
     if (user && next && user.id === next.id) return;
     user = next;
+    epoch++;
     todos = [];
+    loaded = false;
+    writes = 0;
+    refreshWanted = false;
+    saving = new Set();
     importDismissed = false;
-    changes++;
+    // Önceki kullanıcının görevleri ve yazdıkları ekranda kalmasın
+    $('input').value = '';
+    render();
+    $('app').hidden = true;
+    $('retry').hidden = true;
     $('loading').hidden = !user;
     $('auth').hidden = !!user;
-    $('app').hidden = true;
+    $('account').hidden = !user;
+    $('email-shown').textContent = user?.email ?? '';
     if (!user) return;
     showMessage('');
-    $('email-shown').textContent = user.email;
     refresh();
   }
 
   // --- Görevler ---
 
+  // Sunucu bir seferde sınırlı sayıda satır döndürdüğü için sayfa sayfa okur
+  async function fetchTodos() {
+    const rows = [];
+    while (true) {
+      const { data, count, error } = await db.from('todos')
+        .select('id, text, done', { count: 'exact' })
+        .order('created_at').order('id')
+        .range(rows.length, rows.length + 999);
+      if (error) return { error };
+      rows.push(...data);
+      if (data.length === 0 || rows.length >= count) return { data: rows };
+    }
+  }
+
   async function refresh() {
     if (!user) return;
+    if (writes > 0) {
+      refreshWanted = true;
+      return;
+    }
+    refreshWanted = false;
+    const id = ++refreshId;
+    const started = epoch;
     const before = changes;
-    const data = await run(db.from('todos').select('id, text, done').order('created_at').order('id'), 'Görevler yüklenemedi.');
-    if (before !== changes) return;
+    const { data, error } = await fetchTodos();
+    if (started !== epoch || id !== refreshId) return;
+    if (before !== changes) return refresh(); // Bu sırada bir şey kaydedildi, liste eskimiş olabilir
     $('loading').hidden = true;
-    $('app').hidden = false;
-    if (!data) return;
+    if (error) {
+      console.error(error);
+      $('retry').hidden = loaded;
+      if ($('message').hidden) {
+        showMessage('Görevler yüklenemedi. İnternet bağlantını kontrol edip tekrar dene.');
+        loadFailed = true;
+      }
+      return;
+    }
+    if (loadFailed) showMessage('');
+    loaded = true;
     todos = data;
     render();
+    $('retry').hidden = true;
+    $('app').hidden = false;
   }
+
+  $('retry').onclick = () => {
+    showMessage('');
+    $('retry').hidden = true;
+    $('loading').hidden = false;
+    refresh();
+  };
 
   function render() {
     const focused = document.activeElement?.dataset?.id;
@@ -240,10 +306,10 @@
     box.type = 'checkbox';
     box.checked = todo.done;
     box.dataset.id = todo.id;
-    box.onchange = async () => {
-      const done = box.checked;
-      setDone(todo.id, done);
-      if (!await run(db.from('todos').update({ done }).eq('id', todo.id), 'Değişiklik kaydedilemedi.')) setDone(todo.id, !done);
+    box.onchange = () => {
+      showMessage('');
+      setDone(todo.id, box.checked);
+      saveDone(todo.id, !box.checked);
     };
 
     const text = document.createElement('span');
@@ -264,42 +330,64 @@
   }
 
   function setDone(id, done) {
-    changes++;
     todos = todos.map(t => t.id === id ? { ...t, done } : t);
     render();
   }
 
-  async function remove(ids, button) {
-    button.disabled = true;
-    const ok = await run(db.from('todos').delete().in('id', ids), 'Silinemedi.');
-    button.disabled = false;
-    if (!ok) return;
-    changes++;
-    todos = todos.filter(t => !ids.includes(t.id));
-    render();
-    $('input').focus();
+  // Aynı görevin kayıtları sırayla gider; arada yeniden tıklanırsa son hali kaydedilir
+  async function saveDone(id, saved) {
+    if (saving.has(id)) return;
+    const active = saving;
+    const started = epoch;
+    active.add(id);
+    while (true) {
+      const todo = todos.find(t => t.id === id);
+      if (!todo || todo.done === saved) break;
+      const { done } = todo;
+      const ok = await write(() => db.from('todos').update({ done }).eq('id', id), 'Değişiklik kaydedilemedi.');
+      if (started !== epoch) return;
+      if (!ok) {
+        setDone(id, saved);
+        break;
+      }
+      saved = done;
+    }
+    active.delete(id);
   }
 
-  async function insert(rows, failText) {
-    const owner = user.id;
-    const data = await run(db.from('todos').insert(rows).select('id, text, done'), failText);
-    if (!data || user?.id !== owner) return false;
-    changes++;
-    todos = [...todos, ...data];
-    return true;
+  async function remove(ids, button) {
+    showMessage('');
+    button.disabled = true;
+    // Kimlikler istek adresine yazıldığı için adres çok uzamasın diye gruplar halinde silinir
+    for (let i = 0; i < ids.length; i += 100) {
+      const group = ids.slice(i, i + 100);
+      if (!await write(() => db.from('todos').delete().in('id', group), 'Silinemedi.')) {
+        button.disabled = false;
+        return;
+      }
+      todos = todos.filter(t => !group.includes(t.id));
+      render();
+    }
+    button.disabled = false;
+    $('input').focus();
   }
 
   $('form').onsubmit = async e => {
     e.preventDefault();
     const text = $('input').value.trim();
-    if (!text || $('add').disabled) return;
-    $('add').disabled = true;
-    if (await insert([{ text }], 'Görev eklenemedi.')) {
-      $('input').value = '';
-      render();
-    }
-    $('add').disabled = false;
+    if (!text) return;
+    showMessage('');
+    const started = epoch;
+    $('input').value = '';
     $('input').focus();
+    const data = await write(() => db.from('todos').insert([{ text }]).select('id, text, done'), `“${text}” eklenemedi.`);
+    if (started !== epoch) return;
+    if (data) {
+      todos = [...todos, ...data];
+      render();
+    } else if (!$('input').value) {
+      $('input').value = text;
+    }
   };
 
   $('clear').onclick = () => remove(todos.filter(t => t.done).map(t => t.id), $('clear'));
@@ -316,17 +404,25 @@
   }
 
   $('import-yes').onclick = async () => {
+    showMessage('');
     $('import-yes').disabled = true;
+    // Kalıcı kimlik sayesinde aktarma yarıda kalıp tekrarlansa da görevler çiftlenmez
+    const old = oldTodos().map(t => ({ ...t, id: t.id ?? crypto.randomUUID() }));
+    localStorage.setItem(OLD_KEY, JSON.stringify(old));
     // Sıra korunsun diye her göreve artan bir zaman veriliyor
     const start = Date.now();
-    const rows = oldTodos().map((t, i) => ({
-      text: t.text.trim().slice(0, 200), done: !!t.done, created_at: new Date(start + i).toISOString(),
+    const rows = old.map((t, i) => ({
+      id: t.id, text: t.text.trim().slice(0, 200), done: !!t.done, created_at: new Date(start + i).toISOString(),
     }));
-    if (await insert(rows, 'Eski görevler aktarılamadı.')) {
-      localStorage.removeItem(OLD_KEY);
-      render();
-    }
+    const ok = await write(async () => {
+      const result = await db.from('todos').upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
+      if (!result.error) localStorage.removeItem(OLD_KEY);
+      return result;
+    }, 'Eski görevler aktarılamadı.');
     $('import-yes').disabled = false;
+    if (!ok) return;
+    render();
+    refresh();
   };
 
   $('import-no').onclick = () => {
