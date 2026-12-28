@@ -1,0 +1,8 @@
+{
+  // Yalnızca burada yazan ayarlar projeye gönderilir, diğerleri olduğu gibi kalır.
+  "project_id": "todo",
+  "auth": {
+    "site_url": "https://aluminaksmetal.github.io/todo/",
+    "additional_redirect_urls": ["https://aluminaksmetal.github.io/todo/"]
+  }
+}

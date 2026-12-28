@@ -23,71 +23,213 @@
   }
   main { max-width: 600px; margin: 0 auto; }
   h1 { margin: 0 0 20px; font-size: 38px; }
-  form { display: flex; gap: 8px; margin-bottom: 16px; }
-  input[type=text] {
-    flex: 1; min-width: 0; padding: 10px 12px;
+  .field {
+    flex: 1; min-width: 0; width: 100%; padding: 10px 12px;
     border: 1px solid var(--line); border-radius: 8px;
     background: var(--card); color: inherit; font: inherit;
   }
   button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; background: none; color: var(--muted); }
   button:hover { color: var(--text); }
+  button:disabled { opacity: .6; cursor: default; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  form button, form button:hover { padding: 10px 18px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .primary, .primary:hover { padding: 10px 18px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .link { padding: 0; font-size: 17px; text-decoration: underline; }
+  #form { display: flex; gap: 8px; margin-bottom: 16px; }
+  #auth { display: grid; gap: 16px; max-width: 400px; }
+  #auth h2 { margin: 0; font-size: 24px; }
+  #auth label { display: grid; gap: 4px; }
+  #auth .link { justify-self: start; }
+  #message { margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--card); }
+  #import { margin-bottom: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  #import p { margin: 0 0 10px; }
+  #import div { display: flex; align-items: center; gap: 16px; }
   ul { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
   li { display: flex; align-items: center; padding-right: 8px; }
   li + li { border-top: 1px solid var(--line); }
-  label { flex: 1; min-width: 0; display: flex; gap: 12px; padding: 12px; cursor: pointer; overflow-wrap: anywhere; }
-  label span { min-width: 0; }
+  li label { flex: 1; min-width: 0; display: flex; gap: 12px; padding: 12px; cursor: pointer; overflow-wrap: anywhere; }
+  li label span { min-width: 0; }
   input[type=checkbox] { flex: none; width: 22px; height: 22px; margin: 4px 0 0; accent-color: var(--accent); }
   .done span { text-decoration: line-through; color: var(--muted); }
   .delete { width: 44px; height: 44px; font-size: 26px; line-height: 1; }
   #empty { padding: 24px 0; text-align: center; color: var(--muted); }
   footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 17px; color: var(--muted); }
-  footer button { padding: 0; font-size: inherit; text-decoration: underline; }
+  #account { margin-top: 40px; }
+  #email-shown { min-width: 0; overflow-wrap: anywhere; }
+  #account .link { flex: none; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
   <h1>Yapılacaklar</h1>
-  <form id="form">
-    <input type="text" id="input" placeholder="Yeni görev" aria-label="Yeni görev" maxlength="200" autocomplete="off" autofocus>
-    <button>Ekle</button>
+  <p id="message" role="status" hidden></p>
+  <p id="loading">Yükleniyor…</p>
+
+  <form id="auth" hidden>
+    <h2 id="auth-title"></h2>
+    <label>E-posta
+      <input class="field" type="email" id="email" autocomplete="email" required>
+    </label>
+    <label>Şifre
+      <input class="field" type="password" id="password" minlength="6" required>
+    </label>
+    <button class="primary" id="auth-submit"></button>
+    <button class="link" id="auth-switch" type="button"></button>
   </form>
-  <ul id="list"></ul>
-  <p id="empty">Henüz görev yok. Yukarıdan ilk görevini ekle.</p>
-  <footer id="footer">
-    <span id="count" aria-live="polite"></span>
-    <button id="clear" type="button">Tamamlananları sil</button>
-  </footer>
+
+  <section id="app" hidden>
+    <div id="import" hidden>
+      <p id="import-text"></p>
+      <div>
+        <button class="primary" id="import-yes" type="button">Hesabıma aktar</button>
+        <button class="link" id="import-no" type="button">Şimdi değil</button>
+      </div>
+    </div>
+    <form id="form">
+      <input class="field" type="text" id="input" placeholder="Yeni görev" aria-label="Yeni görev" maxlength="200" autocomplete="off">
+      <button class="primary" id="add">Ekle</button>
+    </form>
+    <ul id="list"></ul>
+    <p id="empty">Henüz görev yok. Yukarıdan ilk görevini ekle.</p>
+    <footer id="footer">
+      <span id="count" aria-live="polite"></span>
+      <button class="link" id="clear" type="button">Tamamlananları sil</button>
+    </footer>
+    <footer id="account">
+      <span id="email-shown"></span>
+      <button class="link" id="logout" type="button">Çıkış yap</button>
+    </footer>
+  </section>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"
+  integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>
 <script>
-  const KEY = 'todos';
+  // Bu anahtar herkese açık olacak şekilde tasarlandı; verileri veritabanındaki güvenlik kuralları korur.
+  const SUPABASE_URL = 'https://sqidwbhcbmunsecwxyze.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_g20dDIiFVxLNMOsyookzmg_Psw_AZAP';
+  const OLD_KEY = 'todos'; // Hesap eklenmeden önce görevlerin durduğu yer
   const $ = id => document.getElementById(id);
 
-  let todos = load();
+  let db;
+  let user = null;
+  let todos = [];
+  let signingUp = false;
+  let importDismissed = false;
+  let changes = 0; // Geç gelen eski bir listenin yeni değişikliği ezmesini önler
 
-  function load() {
-    try {
-      const data = JSON.parse(localStorage.getItem(KEY));
-      return Array.isArray(data) ? data : [];
-    } catch {
-      return [];
-    }
+  function showMessage(text) {
+    $('message').textContent = text;
+    $('message').hidden = !text;
   }
 
-  function update() {
-    localStorage.setItem(KEY, JSON.stringify(todos));
+  // Supabase isteğini çalıştırır; hata olursa mesaj gösterip null döner
+  async function run(request, failText) {
+    const { data, error } = await request;
+    if (error) {
+      console.error(error);
+      showMessage(`${failText} İnternet bağlantını kontrol edip tekrar dene.`);
+      return null;
+    }
+    showMessage('');
+    return data ?? true;
+  }
+
+  // --- Giriş ---
+
+  function renderAuth() {
+    $('auth-title').textContent = signingUp ? 'Hesap oluştur' : 'Giriş yap';
+    $('auth-submit').textContent = signingUp ? 'Hesap oluştur' : 'Giriş yap';
+    $('auth-switch').textContent = signingUp ? 'Zaten hesabım var' : 'Hesabım yok, oluştur';
+    $('password').autocomplete = signingUp ? 'new-password' : 'current-password';
+  }
+
+  const AUTH_ERRORS = {
+    invalid_credentials: 'E-posta veya şifre yanlış.',
+    email_not_confirmed: 'Önce e-postana gelen bağlantıyla hesabını onayla.',
+    user_already_exists: 'Bu e-postayla zaten bir hesap var. Giriş yapmayı dene.',
+    email_exists: 'Bu e-postayla zaten bir hesap var. Giriş yapmayı dene.',
+    weak_password: 'Şifre çok zayıf. Daha uzun bir şifre seç.',
+    email_address_invalid: 'Bu e-posta adresi geçerli değil.',
+    email_address_not_authorized: 'Bu adrese onay e-postası gönderilemiyor.',
+    over_email_send_rate_limit: 'Çok fazla e-posta gönderildi. Bir saat sonra tekrar dene.',
+    over_request_rate_limit: 'Çok fazla deneme yapıldı. Biraz bekleyip tekrar dene.',
+  };
+
+  $('auth-switch').onclick = () => {
+    signingUp = !signingUp;
+    showMessage('');
+    renderAuth();
+    $('email').focus();
+  };
+
+  $('auth').onsubmit = async e => {
+    e.preventDefault();
+    showMessage('');
+    $('auth-submit').disabled = true;
+    const credentials = { email: $('email').value.trim(), password: $('password').value };
+    const { data, error } = signingUp
+      ? await db.auth.signUp({ ...credentials, options: { emailRedirectTo: 'https://aluminaksmetal.github.io/todo/' } })
+      : await db.auth.signInWithPassword(credentials);
+    $('auth-submit').disabled = false;
+    if (error) {
+      console.error(error);
+      showMessage(AUTH_ERRORS[error.code] ?? 'İşlem tamamlanamadı. İnternet bağlantını kontrol edip tekrar dene.');
+      return;
+    }
+    $('password').value = '';
+    if (!data.session) {
+      signingUp = false;
+      renderAuth();
+      showMessage('E-postana bir onay bağlantısı gönderdik. Onayladıktan sonra giriş yap.');
+    }
+  };
+
+  $('logout').onclick = async () => {
+    const { error } = await db.auth.signOut({ scope: 'local' });
+    if (error) showMessage('Çıkış yapılamadı. Tekrar dene.');
+  };
+
+  function setUser(next) {
+    if (user && next && user.id === next.id) return;
+    user = next;
+    todos = [];
+    importDismissed = false;
+    changes++;
+    $('loading').hidden = !user;
+    $('auth').hidden = !!user;
+    $('app').hidden = true;
+    if (!user) return;
+    showMessage('');
+    $('email-shown').textContent = user.email;
+    refresh();
+  }
+
+  // --- Görevler ---
+
+  async function refresh() {
+    if (!user) return;
+    const before = changes;
+    const data = await run(db.from('todos').select('id, text, done').order('created_at').order('id'), 'Görevler yüklenemedi.');
+    if (before !== changes) return;
+    $('loading').hidden = true;
+    $('app').hidden = false;
+    if (!data) return;
+    todos = data;
     render();
   }
 
   function render() {
+    const focused = document.activeElement?.dataset?.id;
     $('list').replaceChildren(...todos.map(createItem));
+    if (focused) $('list').querySelector(`input[data-id="${focused}"]`)?.focus();
     const left = todos.filter(t => !t.done).length;
     $('count').textContent = `${left} görev kaldı`;
     $('list').hidden = $('footer').hidden = todos.length === 0;
     $('empty').hidden = todos.length > 0;
     $('clear').hidden = left === todos.length;
+    const old = oldTodos();
+    $('import').hidden = importDismissed || old.length === 0;
+    $('import-text').textContent = `Bu tarayıcıda hesabına eklenmemiş ${old.length} eski görev var.`;
   }
 
   function createItem(todo) {
@@ -97,12 +239,11 @@
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = todo.done;
-    box.onchange = () => {
-      const index = todos.indexOf(todo);
-      todo.done = box.checked;
-      update();
-      // Liste yeniden çizildiği için klavye odağını geri ver
-      $('list').children[index].querySelector('input').focus();
+    box.dataset.id = todo.id;
+    box.onchange = async () => {
+      const done = box.checked;
+      setDone(todo.id, done);
+      if (!await run(db.from('todos').update({ done }).eq('id', todo.id), 'Değişiklik kaydedilemedi.')) setDone(todo.id, !done);
     };
 
     const text = document.createElement('span');
@@ -116,32 +257,98 @@
     del.className = 'delete';
     del.textContent = '×';
     del.setAttribute('aria-label', `Sil: ${todo.text}`);
-    del.onclick = () => {
-      todos = todos.filter(t => t !== todo);
-      update();
-      $('input').focus();
-    };
+    del.onclick = () => remove([todo.id], del);
 
     li.append(label, del);
     return li;
   }
 
-  $('form').onsubmit = e => {
+  function setDone(id, done) {
+    changes++;
+    todos = todos.map(t => t.id === id ? { ...t, done } : t);
+    render();
+  }
+
+  async function remove(ids, button) {
+    button.disabled = true;
+    const ok = await run(db.from('todos').delete().in('id', ids), 'Silinemedi.');
+    button.disabled = false;
+    if (!ok) return;
+    changes++;
+    todos = todos.filter(t => !ids.includes(t.id));
+    render();
+    $('input').focus();
+  }
+
+  async function insert(rows, failText) {
+    const owner = user.id;
+    const data = await run(db.from('todos').insert(rows).select('id, text, done'), failText);
+    if (!data || user?.id !== owner) return false;
+    changes++;
+    todos = [...todos, ...data];
+    return true;
+  }
+
+  $('form').onsubmit = async e => {
     e.preventDefault();
     const text = $('input').value.trim();
-    if (!text) return;
-    todos.push({ text, done: false });
-    $('input').value = '';
-    update();
-  };
-
-  $('clear').onclick = () => {
-    todos = todos.filter(t => !t.done);
-    update();
+    if (!text || $('add').disabled) return;
+    $('add').disabled = true;
+    if (await insert([{ text }], 'Görev eklenemedi.')) {
+      $('input').value = '';
+      render();
+    }
+    $('add').disabled = false;
     $('input').focus();
   };
 
-  render();
+  $('clear').onclick = () => remove(todos.filter(t => t.done).map(t => t.id), $('clear'));
+
+  // --- Eski görevleri aktarma ---
+
+  function oldTodos() {
+    try {
+      const data = JSON.parse(localStorage.getItem(OLD_KEY));
+      return Array.isArray(data) ? data.filter(t => typeof t?.text === 'string' && t.text.trim()) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  $('import-yes').onclick = async () => {
+    $('import-yes').disabled = true;
+    // Sıra korunsun diye her göreve artan bir zaman veriliyor
+    const start = Date.now();
+    const rows = oldTodos().map((t, i) => ({
+      text: t.text.trim().slice(0, 200), done: !!t.done, created_at: new Date(start + i).toISOString(),
+    }));
+    if (await insert(rows, 'Eski görevler aktarılamadı.')) {
+      localStorage.removeItem(OLD_KEY);
+      render();
+    }
+    $('import-yes').disabled = false;
+  };
+
+  $('import-no').onclick = () => {
+    importDismissed = true;
+    render();
+  };
+
+  // --- Başlangıç ---
+
+  renderAuth();
+  if (window.supabase) {
+    db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    // Supabase, bu işlevin içinden yeni istek yapılmamasını istiyor; o yüzden erteleniyor
+    db.auth.onAuthStateChange((event, session) => setTimeout(() => setUser(session?.user ?? null)));
+    // Başka cihazda yapılan değişiklikler sayfaya dönünce görünsün
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refresh();
+    });
+  } else {
+    $('loading').hidden = true;
+    showMessage('Uygulama yüklenemedi. İnternet bağlantını kontrol edip sayfayı yenile.');
+  }
 </script>
 </body>
 </html>
